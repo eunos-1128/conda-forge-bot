@@ -32,7 +32,11 @@ from conda_forge_tick.utils import (
     get_recipe_schema_version,
     sanitize_string,
 )
-from conda_forge_tick.version_filters import is_version_ignored
+from conda_forge_tick.version_filters import (
+    get_recipe_version_epoch,
+    is_version_ignored,
+    version_with_epoch,
+)
 
 SKIP_DEPS_NODES = [
     "ansible",
@@ -169,19 +173,23 @@ class Version(Migrator):
             )
             return True
 
+        epoch = get_recipe_version_epoch(attrs)
         try:
+            candidate_version = VersionOrder(
+                version_with_epoch(str(new_version), epoch).replace("-", ".")
+            )
             version_filter = (
-                # if new version is less than current version
-                (
-                    VersionOrder(str(new_version).replace("-", "."))
-                    <= VersionOrder(
-                        str(attrs.get("version", "0.0.0")).replace("-", "."),
-                    )
-                )
-                # if PRed version is greater than newest version
+                candidate_version
+                <= VersionOrder(str(attrs.get("version", "0.0.0")).replace("-", "."))
+                # Older PRs without an epoch must stay in epoch zero, not the current
+                # epoch: the upstream numbering may have been reset in between.
                 or any(
-                    VersionOrder(self._extract_version_from_muid(h).replace("-", "."))
-                    >= VersionOrder(str(new_version).replace("-", "."))
+                    VersionOrder(
+                        self._extract_version_from_muid(
+                            h.get("data", h) if epoch is not None else h
+                        ).replace("-", ".")
+                    )
+                    >= candidate_version
                     for h in attrs.get("pr_info", {}).get("PRed", set())
                 )
             )
@@ -493,7 +501,11 @@ class Version(Migrator):
     def migrator_uid(self, attrs: "AttrsTypedDict") -> "MigrationUidTypedDict":
         n = super().migrator_uid(attrs)
         new_version = attrs.get("version_pr_info", {}).get("new_version", None)  # type: ignore
-        n["version"] = new_version
+        n["version"] = (
+            version_with_epoch(new_version, get_recipe_version_epoch(attrs))
+            if isinstance(new_version, str)
+            else new_version
+        )
         return n
 
     def _extract_version_from_muid(self, h: dict) -> str:

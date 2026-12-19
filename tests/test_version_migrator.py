@@ -2,6 +2,7 @@ import logging
 import os
 import random
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import networkx as nx
 import pytest
@@ -239,6 +240,92 @@ def test_version_up_v1(case, new_ver, tmp_path, caplog):
         recipe_version=1,
         conda_build_config=conda_build_config,
     )
+
+
+@pytest.mark.parametrize(
+    "package_version,new_version,previous_version,should_filter",
+    [
+        ("1!${{ version }}", "1.0.7", "2026.7.20", False),
+        ("1!${{ version }}", "1.0.7", "1!1.0.8", True),
+        ("1!${{ version }}", "1.0.4", None, True),
+        ("1!${{ version }}", "1.0.3", None, True),
+        ("${{ version }}", "1.0.7", None, False),
+    ],
+)
+def test_version_filter_with_epoch(
+    package_version, new_version, previous_version, should_filter
+):
+    epoch = "1!" if package_version.startswith("1!") else ""
+    attrs = {
+        "version": epoch + "1.0.4",
+        "meta_yaml": {"schema_version": 1},
+        "raw_meta_yaml": (
+            "context:\n  version: 1.0.4\npackage:\n  version: " + package_version
+        ),
+        "version_pr_info": {"new_version": new_version},
+        "pr_info": {
+            "PRed": (
+                [{"data": {"migrator_name": "Version", "version": previous_version}}]
+                if previous_version is not None
+                else []
+            )
+        },
+    }
+
+    assert VERSION.filter_not_in_migration(attrs) is should_filter
+    assert VERSION.migrator_uid(attrs)["version"] == epoch + new_version
+
+
+def test_version_up_v1_with_epoch_preserves_source_version(tmp_path, monkeypatch):
+    in_yaml = """context:
+  version: "0.6.5"
+
+package:
+  name: example
+  version: 1!${{ version }}
+
+source:
+  url: https://example.test/example-${{ version }}.tar.gz
+  sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+build:
+  number: 100
+
+requirements:
+  run:
+    - python
+
+about:
+  summary: Example epoch-versioned package
+"""
+    new_hash = "b" * 64
+    expected_url = "https://example.test/example-0.7.1.tar.gz"
+
+    hash_url = MagicMock(return_value=new_hash)
+    monkeypatch.setattr("conda_forge_feedstock_ops.update_version.hash_url", hash_url)
+    out_yaml = (
+        in_yaml.replace('"0.6.5"', '"0.7.1"')
+        .replace("a" * 64, new_hash)
+        .replace("number: 100", "number: 0")
+    )
+
+    run_test_migration(
+        m=VERSION,
+        inp=in_yaml,
+        output=out_yaml,
+        kwargs={"new_version": "0.7.1"},
+        prb="Dependencies have been updated if changed",
+        mr_out={
+            "migrator_name": Version.name,
+            "migrator_version": Version.migrator_version,
+            "version": "1!0.7.1",
+        },
+        tmp_path=tmp_path,
+        recipe_version=1,
+    )
+
+    assert hash_url.call_count >= 1
+    assert all(call.args[0] == expected_url for call in hash_url.call_args_list)
 
 
 @pytest.mark.parametrize(

@@ -14,6 +14,7 @@ from conda_forge_tick.auto_tick import (
     _prepare_feedstock_repository,
     _remove_closed_pr_json,
     _update_nodes_with_bot_rerun,
+    _update_nodes_with_new_versions,
     run_with_tmpdir,
 )
 from conda_forge_tick.contexts import ClonedFeedstockContext, FeedstockContext
@@ -345,6 +346,33 @@ def test_run_with_tmpdir(
 
     assert cloned_context.feedstock_name == context.feedstock_name
     assert cloned_context.default_branch == context.default_branch
+
+
+def test_ingest_new_version_preserves_upstream_version_without_epoch(monkeypatch):
+    node = "test-package"
+    version_pr_info = FakeLazyJson({})
+    attrs = FakeLazyJson(
+        {
+            "version": "1!1.0.4",
+            "meta_yaml": {"schema_version": 1},
+            "raw_meta_yaml": "package:\n  version: 1!${{ version }}\n",
+            "version_pr_info": version_pr_info,
+        }
+    )
+    graph = nx.DiGraph()
+    graph.add_node(node, payload=attrs)
+
+    monkeypatch.setattr(
+        "conda_forge_tick.auto_tick.get_all_keys_for_hashmap", lambda _: [node]
+    )
+    monkeypatch.setattr(
+        "conda_forge_tick.auto_tick.LazyJson",
+        lambda _: FakeLazyJson({"new_version": "1.0.7"}),
+    )
+
+    _update_nodes_with_new_versions(graph)
+
+    assert version_pr_info["new_version"] == "1.0.7"
 
 
 def test_filter_version():

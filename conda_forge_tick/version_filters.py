@@ -6,10 +6,14 @@ various criteria configured in conda-forge.yml files.
 
 import fnmatch
 import logging
+import re
 from collections.abc import Mapping
 from typing import Any
 
-from conda_forge_tick.utils import get_keys_default
+from rattler_build_conda_compat.loader import load_yaml
+from ruamel.yaml.error import YAMLError
+
+from conda_forge_tick.utils import get_keys_default, get_recipe_schema_version
 
 logger = logging.getLogger(__name__)
 
@@ -114,3 +118,34 @@ def filter_version(attrs: Mapping[str, Any], version) -> str | bool:
         return False
     else:
         return version
+
+
+def get_recipe_version_epoch(attrs: Mapping[str, Any]) -> str | None:
+    """Return the literal epoch applied by a v1 recipe to its upstream version."""
+    current_version = str(attrs.get("version", ""))
+    epoch, separator, _ = current_version.partition("!")
+    if not separator or get_recipe_schema_version(attrs) != 1:
+        return None
+
+    raw_recipe = attrs.get("raw_meta_yaml")
+    if not isinstance(raw_recipe, str):
+        return None
+    try:
+        recipe = load_yaml(raw_recipe)
+    except YAMLError:
+        return None
+
+    package = recipe.get("package") if isinstance(recipe, Mapping) else None
+    package_version = package.get("version") if isinstance(package, Mapping) else None
+    if isinstance(package_version, str):
+        match = re.fullmatch(r"([0-9]+)!\$\{\{\s*version\s*\}\}", package_version)
+        if match and match[1] == epoch:
+            return epoch
+    return None
+
+
+def version_with_epoch(version: str, epoch: str | None) -> str:
+    """Qualify an upstream version for comparison or PR bookkeeping."""
+    if epoch is not None and "!" not in version:
+        return f"{epoch}!{version}"
+    return version

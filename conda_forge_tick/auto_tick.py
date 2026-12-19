@@ -71,7 +71,11 @@ from conda_forge_tick.utils import (
     sanitize_string,
     version_follows_conda_spec,
 )
-from conda_forge_tick.version_filters import filter_version
+from conda_forge_tick.version_filters import (
+    filter_version,
+    get_recipe_version_epoch,
+    version_with_epoch,
+)
 
 from .migrators_types import MigrationUidTypedDict
 from .models.pr_json import PullRequestData, PullRequestInfoSpecial, PullRequestState
@@ -1341,9 +1345,12 @@ def _update_nodes_with_new_versions(gx):
                         attrs.get("version", False),
                     )
                     if version_follows_conda_spec(version_from_attrs):
+                        epoch = get_recipe_version_epoch(attrs)
                         new_version = max(
                             [version_from_data, version_from_attrs],
-                            key=lambda x: VersionOrder(x.replace("-", ".")),
+                            key=lambda x: VersionOrder(
+                                version_with_epoch(x, epoch).replace("-", ".")
+                            ),
                         )
 
             if new_version is not None:
